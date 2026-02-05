@@ -150,7 +150,7 @@ export const getAttendanceByStudent = async (req, res) => {
 // @access  Private
 export const getAttendanceStats = async (req, res) => {
   try {
-    const { student, startDate, endDate } = req.query;
+    const { student, date, startDate, endDate } = req.query;
 
     let query = {};
 
@@ -158,25 +158,96 @@ export const getAttendanceStats = async (req, res) => {
       query.student = student;
     }
 
-    if (startDate && endDate) {
+    // Handle single date parameter (for day-wise stats)
+    if (date) {
+      // Parse the date string (YYYY-MM-DD format) exactly as markAttendance does
+      const dateStr = date.split('T')[0]; // Get YYYY-MM-DD part
+      const [year, month, day] = dateStr.split('-').map(Number);
+      
+      // Create date objects in local timezone (matching markAttendance behavior)
+      // markAttendance uses: new Date(date) then setHours(0,0,0,0)
+      const startOfDay = new Date(year, month - 1, day, 0, 0, 0, 0);
+      const endOfDay = new Date(year, month - 1, day, 23, 59, 59, 999);
+      
+      // Use aggregation to count by status for the exact date
+      // This ensures we only get records for this specific day
+      const { date: _, ...baseQuery } = query;
+      
+      const pipeline = [
+        {
+          $match: {
+            ...baseQuery,
+            date: {
+              $gte: startOfDay,
+              $lte: endOfDay,
+            },
+          },
+        },
+        {
+          $group: {
+            _id: '$status',
+            count: { $sum: 1 },
+          },
+        },
+      ];
+      
+      const results = await Attendance.aggregate(pipeline);
+      
+      // Initialize counts
+      let present = 0;
+      let absent = 0;
+      let late = 0;
+      
+      // Sum up counts by status
+      results.forEach((result) => {
+        if (result._id === 'present') present = result.count;
+        else if (result._id === 'absent') absent = result.count;
+        else if (result._id === 'late') late = result.count;
+      });
+      
+      const total = present + absent + late;
+      
+      res.json({
+        total,
+        present,
+        absent,
+        late,
+        presentPercentage: total > 0 ? Math.min(((present / total) * 100).toFixed(2), 100) : 0,
+      });
+    } else if (startDate && endDate) {
+      // Handle date range
       query.date = {
         $gte: new Date(startDate),
         $lte: new Date(endDate),
       };
+      
+      const total = await Attendance.countDocuments(query);
+      const present = await Attendance.countDocuments({ ...query, status: 'present' });
+      const absent = await Attendance.countDocuments({ ...query, status: 'absent' });
+      const late = await Attendance.countDocuments({ ...query, status: 'late' });
+
+      res.json({
+        total,
+        present,
+        absent,
+        late,
+        presentPercentage: total > 0 ? Math.min(((present / total) * 100).toFixed(2), 100) : 0,
+      });
+    } else {
+      // No date filter - return all records (not recommended for stats)
+      const total = await Attendance.countDocuments(query);
+      const present = await Attendance.countDocuments({ ...query, status: 'present' });
+      const absent = await Attendance.countDocuments({ ...query, status: 'absent' });
+      const late = await Attendance.countDocuments({ ...query, status: 'late' });
+
+      res.json({
+        total,
+        present,
+        absent,
+        late,
+        presentPercentage: total > 0 ? Math.min(((present / total) * 100).toFixed(2), 100) : 0,
+      });
     }
-
-    const total = await Attendance.countDocuments(query);
-    const present = await Attendance.countDocuments({ ...query, status: 'present' });
-    const absent = await Attendance.countDocuments({ ...query, status: 'absent' });
-    const late = await Attendance.countDocuments({ ...query, status: 'late' });
-
-    res.json({
-      total,
-      present,
-      absent,
-      late,
-      presentPercentage: total > 0 ? ((present / total) * 100).toFixed(2) : 0,
-    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

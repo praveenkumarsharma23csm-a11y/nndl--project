@@ -40,9 +40,17 @@ export function AuthProvider({ children }) {
       setUser(userData);
       return { success: true };
     } catch (error) {
+      console.error('Login error:', error);
+      // Better error messages
+      if (error.code === 'ECONNREFUSED' || error.message?.includes('Network Error')) {
+        return {
+          success: false,
+          message: 'Cannot connect to server. Please make sure the backend is running.',
+        };
+      }
       return {
         success: false,
-        message: error.response?.data?.message || 'Login failed',
+        message: error.response?.data?.message || error.message || 'Login failed. Please check your credentials.',
       };
     }
   };
